@@ -25,6 +25,7 @@ const TIMELINE_COLOR: Record<ReservationAction, string> = {
   checked_out: 'gray',
   cancelled: 'red',
   no_show: 'red',
+  room_moved: 'blue',
 }
 
 /** Tách riêng để `key` đặt lại ô nhập mỗi khi dữ liệu máy chủ đổi (sau khi lưu). */
@@ -91,12 +92,41 @@ function Detail({ reservation: r }: { reservation: Reservation }) {
               items={[
                 { key: 'room', label: 'Hạng phòng', children: r.roomName },
                 {
+                  key: 'unit',
+                  label: 'Số phòng',
+                  children: r.unitNumber ? (
+                    <span className="font-serif text-base font-semibold">{r.unitNumber}</span>
+                  ) : r.status === 'confirmed' || r.status === 'pending_payment' ? (
+                    <span className="text-muted">Gán khi nhận phòng</span>
+                  ) : (
+                    '—'
+                  ),
+                },
+                {
                   key: 'plan',
                   label: 'Gói giá',
                   children: r.ratePlanName,
                 },
-                { key: 'in', label: 'Nhận phòng', children: formatStayDate(r.checkIn) },
-                { key: 'out', label: 'Trả phòng', children: formatStayDate(r.checkOut) },
+                {
+                  key: 'in',
+                  label: 'Nhận phòng',
+                  children: (
+                    <>
+                      {formatStayDate(r.checkIn)}
+                      {r.checkedInAt && <div className="text-xs text-muted">Thực tế: {formatDateTime(r.checkedInAt)}</div>}
+                    </>
+                  ),
+                },
+                {
+                  key: 'out',
+                  label: 'Trả phòng',
+                  children: (
+                    <>
+                      {formatStayDate(r.checkOut)}
+                      {r.checkedOutAt && <div className="text-xs text-muted">Thực tế: {formatDateTime(r.checkedOutAt)}</div>}
+                    </>
+                  ),
+                },
                 { key: 'nights', label: 'Số đêm', children: r.nights },
                 { key: 'guests', label: 'Số khách', children: guestLabel(r.adults, r.children) },
                 {

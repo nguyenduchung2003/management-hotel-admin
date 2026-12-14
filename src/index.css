@@ -3,16 +3,26 @@
 
 @import "tailwindcss";
 
-/* Design tokens — đồng bộ với site khách (fe) */
+/* Design tokens — đồng bộ với site khách (fe) và app/theme.ts */
 @theme {
+	--font-serif: 'Playfair Display', Georgia, serif;
+	--font-sans: 'Raleway', 'Segoe UI', system-ui, sans-serif;
 	--color-gold: #bf882e;
-	--color-gold-dark: #9e7026;
+	--color-gold-ink: #8f6420;
+	--color-gold-dark: #8f6420;
+	--color-gold-tint: #f6eedd;
+	--color-gold-tint-strong: #eeddb8;
 	--color-forest: #0f332c;
-	--color-ink: #222222;
-	--color-body: #333333;
-	--color-muted: #8c8c8c;
-	--color-line: #eaecef;
-	--color-canvas: #f5f6f8;
+	--color-forest-tint: #e3ece8;
+	--color-ink: #1d2925;
+	--color-body: #2b3430;
+	--color-muted: #646a66;
+	--color-line: #ece5d8;
+	--color-canvas: #fbf8f2;
+	--color-mist: #f3eee5;
+	--color-warning: #b26a12;
+	--color-danger: #b3362a;
+	--color-success: #2e7d5b;
 }
 
 @layer base {
@@ -25,7 +35,32 @@
 	body {
 		background: var(--color-canvas);
 		color: var(--color-body);
-		font-family: 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
+		font-family: var(--font-sans);
+		/* Raleway mặc định dùng số kiểu cũ — bảng biểu cần số thẳng hàng. */
+		font-variant-numeric: lining-nums tabular-nums;
 		-webkit-font-smoothing: antialiased;
+	}
+
+	:focus-visible {
+		outline: 2px solid var(--color-gold-ink);
+		outline-offset: 2px;
+	}
+}
+
+@layer components {
+	/* Tiêu đề trang: Playfair như site khách */
+	.page-title {
+		font-family: var(--font-serif);
+		font-weight: 600;
+		letter-spacing: -0.01em;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		transition-duration: 0.01ms !important;
+		animation-duration: 0.01ms !important;
 	}
 }

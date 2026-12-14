@@ -14,6 +14,8 @@ export function useReservationActions() {
     void queryClient.invalidateQueries({ queryKey: keys.reservations })
     void queryClient.invalidateQueries({ queryKey: keys.stats })
     void queryClient.invalidateQueries({ queryKey: keys.calendar })
+    void queryClient.invalidateQueries({ queryKey: keys.board })
+    void queryClient.invalidateQueries({ queryKey: keys.units })
     void message.success(text)
   }
   const failed = (error: Error) => {
@@ -26,8 +28,13 @@ export function useReservationActions() {
     onError: failed,
   })
   const checkIn = useMutation({
-    mutationFn: api.checkIn,
-    onSuccess: done('Đã nhận phòng cho khách.'),
+    mutationFn: (vars: { code: string; unitId?: string }) => api.checkIn(vars.code, vars.unitId),
+    onSuccess: (reservation) => done(`Đã nhận phòng ${reservation.unitNumber ?? ''} cho khách.`)(reservation),
+    onError: failed,
+  })
+  const moveRoom = useMutation({
+    mutationFn: (vars: { code: string; unitId: string }) => api.moveRoom(vars.code, vars.unitId),
+    onSuccess: (reservation) => done(`Đã chuyển khách sang phòng ${reservation.unitNumber}.`)(reservation),
     onError: failed,
   })
   const checkOut = useMutation({
@@ -53,7 +60,7 @@ export function useReservationActions() {
     onError: failed,
   })
 
-  return { confirmPayment, checkIn, checkOut, noShow, cancel, update }
+  return { confirmPayment, checkIn, moveRoom, checkOut, noShow, cancel, update }
 }
 
 export function useCreateReservation() {
@@ -67,7 +74,31 @@ export function useCreateReservation() {
       void queryClient.invalidateQueries({ queryKey: keys.reservations })
       void queryClient.invalidateQueries({ queryKey: keys.stats })
       void queryClient.invalidateQueries({ queryKey: keys.calendar })
+      void queryClient.invalidateQueries({ queryKey: keys.board })
       void message.success(`Đã tạo đặt phòng ${reservation.code}.`)
+    },
+    onError: (error: Error) => {
+      void message.error(error.message)
+    },
+  })
+}
+
+/**
+ * Mutation cho các trang danh mục/nội dung: báo thành công/thất bại và làm mới các query liên quan.
+ * `invalidate` = các khoá query cần làm mới sau khi lưu.
+ */
+export function useSaveMutation<TVars, TResult>(options: {
+  mutationFn: (vars: TVars) => Promise<TResult>
+  invalidate: readonly (readonly unknown[])[]
+  success: string
+}) {
+  const queryClient = useQueryClient()
+  const { message } = App.useApp()
+  return useMutation({
+    mutationFn: options.mutationFn,
+    onSuccess: () => {
+      for (const queryKey of options.invalidate) void queryClient.invalidateQueries({ queryKey })
+      void message.success(options.success)
     },
     onError: (error: Error) => {
       void message.error(error.message)

@@ -44,6 +44,7 @@ export const ACTION_LABELS: Record<ReservationAction, string> = {
 	checked_out: 'Trả phòng',
 	cancelled: 'Huỷ đặt phòng',
 	no_show: 'Đánh dấu không đến',
+	room_moved: 'Đổi phòng',
 };
 
 export const STATUS_ORDER: ReservationStatus[] = [

@@ -1,4 +1,5 @@
 import { keepPreviousData, skipToken, useQuery } from '@tanstack/react-query'
+import type { ContentCollection } from '@/types/content'
 import type { QuoteRequest, ReservationListQuery } from '@/types/reservation'
 import * as api from './admin'
 
@@ -8,6 +9,13 @@ export const keys = {
   detail: (code: string) => ['reservations', 'detail', code] as const,
   stats: ['stats'] as const,
   calendar: ['calendar'] as const,
+  board: ['room-board'] as const,
+  rooms: ['rooms'] as const,
+  units: ['units'] as const,
+  promotions: ['promotions'] as const,
+  settings: ['settings'] as const,
+  siteImages: ['site-images'] as const,
+  content: (collection: ContentCollection) => ['content', collection] as const,
 }
 
 export function useReservationList(query: ReservationListQuery) {
@@ -41,10 +49,21 @@ export function useCalendar(from: string, days: number) {
   })
 }
 
-// Danh mục gần như không đổi trong phiên làm việc.
-const catalog = { staleTime: Infinity } as const
+/** Sơ đồ phòng — làm mới mỗi 30 giây để lễ tân thấy thay đổi từ máy khác. */
+export function useRoomBoard() {
+  return useQuery({ queryKey: keys.board, queryFn: api.fetchRoomBoard, refetchInterval: 30_000 })
+}
 
-export const useRooms = () => useQuery({ queryKey: ['rooms'], queryFn: api.fetchRooms, ...catalog })
+// Danh mục ít đổi; khi sửa ở trang quản trị thì mutation tự làm mới.
+const catalog = { staleTime: 5 * 60_000 } as const
+
+export const useRooms = () => useQuery({ queryKey: keys.rooms, queryFn: api.fetchRooms, ...catalog })
+export const useUnits = () => useQuery({ queryKey: keys.units, queryFn: api.fetchUnits, ...catalog })
+export const usePromotions = () => useQuery({ queryKey: keys.promotions, queryFn: api.fetchPromotions })
+export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: api.fetchSettings })
+export const useSiteImages = () => useQuery({ queryKey: keys.siteImages, queryFn: api.fetchSiteImages })
+export const useContent = <C extends ContentCollection>(collection: C) =>
+  useQuery({ queryKey: keys.content(collection), queryFn: () => api.fetchContent(collection) })
 export const useRatePlans = () =>
   useQuery({ queryKey: ['rate-plans'], queryFn: api.fetchRatePlans, ...catalog })
 export const useAddons = () => useQuery({ queryKey: ['addons'], queryFn: api.fetchAddons, ...catalog })

@@ -22,7 +22,7 @@ export function PageHeader({ title, subtitle, extra, backTo, backLabel = 'Quay l
           </Link>
         )}
         <div className="min-w-0">
-          <h1 className="m-0 text-xl leading-tight font-semibold text-ink md:text-2xl">{title}</h1>
+          <h1 className="page-title m-0 text-[22px] leading-tight text-ink md:text-2xl">{title}</h1>
           {subtitle && <div className="mt-1 text-sm text-muted">{subtitle}</div>}
         </div>
       </div>

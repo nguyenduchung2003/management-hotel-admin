@@ -14,6 +14,10 @@ export interface Promotion {
 	type: 'percent' | 'fixed';
 	value: number;
 	minNights: number;
+	/** Quản trị bật/tắt và đặt thời hạn mã (YYYY-MM-DD). Thiếu = luôn bật / không giới hạn. */
+	active?: boolean;
+	startsAt?: string;
+	endsAt?: string;
 }
 
 export interface QuoteLine {
@@ -59,7 +63,8 @@ export type ReservationAction =
 	| 'checked_in'
 	| 'checked_out'
 	| 'cancelled'
-	| 'no_show';
+	| 'no_show'
+	| 'room_moved';
 
 export interface ReservationEvent {
 	at: string;
@@ -94,6 +99,12 @@ export interface Reservation {
 	quote: BookingQuote;
 	internalNote?: string;
 	cancelReason?: string;
+	/** Phòng vật lý được gán khi nhận phòng. */
+	unitId?: string;
+	unitNumber?: string;
+	/** Thời điểm nhận/trả phòng thực tế (ISO). */
+	checkedInAt?: string;
+	checkedOutAt?: string;
 	history: ReservationEvent[];
 	createdAt: string;
 	updatedAt: string;
@@ -200,4 +211,74 @@ export interface CancelReservationInput {
 	reason: string;
 	/** Chỉ có tác dụng khi đặt phòng đã thanh toán. */
 	refund: boolean;
+}
+
+export interface CheckInInput {
+	/** Phòng vật lý; bỏ trống = máy chủ tự chọn phòng sạch còn trống. */
+	unitId?: string;
+}
+
+// ---- Sơ đồ phòng ----
+
+export type UnitState = 'occupied' | 'vacant' | 'out_of_service';
+
+export interface BoardStay {
+	code: string;
+	guestName: string;
+	phone: string;
+	adults: number;
+	children: number;
+	checkIn: string;
+	checkOut: string;
+	checkedInAt?: string;
+	paymentStatus: PaymentStatus;
+	/** Hôm nay là ngày trả phòng. */
+	departingToday: boolean;
+	/** Đã quá giờ trả phòng (hoặc quá ngày) mà chưa trả. */
+	overdue: boolean;
+}
+
+export interface BoardUnit {
+	unit: import('./homestay').RoomUnit;
+	roomName: string;
+	state: UnitState;
+	stay?: BoardStay;
+}
+
+export interface BoardArrival {
+	code: string;
+	guestName: string;
+	roomId: string;
+	roomName: string;
+	status: ReservationStatus;
+	paymentStatus: PaymentStatus;
+	arrivalTime: string;
+	adults: number;
+	children: number;
+	nights: number;
+}
+
+export interface BoardRoomType {
+	roomId: string;
+	roomName: string;
+	totalUnits: number;
+	/** Đang có khách ở. */
+	inHouse: number;
+	/** Phòng trống ngay lúc này (không có khách, không ngừng phục vụ). */
+	vacantNow: number;
+	/** Còn bán được cho đêm nay (tồn kho theo đặt phòng). */
+	availableTonight: number;
+	arrivalsPending: number;
+}
+
+export interface RoomBoard {
+	date: string;
+	now: string;
+	checkInTime: string;
+	checkOutTime: string;
+	units: BoardUnit[];
+	roomTypes: BoardRoomType[];
+	arrivals: BoardArrival[];
+	/** Khách đang ở nhưng chưa gán phòng vật lý (dữ liệu cũ / nhập tay) — cần lễ tân gán. */
+	unassigned: BoardArrival[];
 }

@@ -1,21 +1,14 @@
-import {
-  DollarOutlined,
-  HomeOutlined,
-  LoginOutlined,
-  LogoutOutlined,
-  RightOutlined,
-  TeamOutlined,
-  WalletOutlined,
-} from '@ant-design/icons'
-import { Button, Card, Empty, Progress, Skeleton, Statistic, Table, Tooltip } from 'antd'
+import { LoginOutlined, LogoutOutlined, RightOutlined } from '@ant-design/icons'
+import { Button, Card, Empty, Progress, Skeleton, Table, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useReservationActions } from '@/api/mutations'
-import { useReservationList, useStats } from '@/api/queries'
+import { useReservationList, useRoomBoard, useStats } from '@/api/queries'
 import { useAppDispatch } from '@/app/hooks'
 import { resetFilters, setFilters } from '@/app/slices/reservationFiltersSlice'
 import { PageHeader } from '@/components/PageHeader'
+import { CheckInModal, type CheckInTarget } from '@/components/CheckInModal'
 import { QueryError } from '@/components/QueryError'
 import { PaymentTag, StatusTag } from '@/components/Tags'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
@@ -34,34 +27,24 @@ const BAR_COLOR: Record<ReservationStatus, string> = {
   no_show: '#E4572E',
 }
 
-function StatCard(props: {
-  title: string
-  value: number | string
-  suffix?: string
-  icon: ReactNode
-  tone: string
-  footer?: ReactNode
-  loading: boolean
-}) {
+/** Một ô số liệu trong dải KPI: nhãn, con số lớn, một dòng ghi chú/liên kết. Không icon, không thẻ riêng. */
+function Kpi(props: { title: string; value: ReactNode; footer?: ReactNode; loading: boolean }) {
   return (
-    <Card className="h-full" styles={{ body: { padding: 20 } }}>
-      <div className="flex items-start justify-between gap-3">
-        <Statistic title={props.title} value={props.value} suffix={props.suffix} loading={props.loading} />
-        <span
-          className="flex size-11 shrink-0 items-center justify-center rounded-xl text-xl"
-          style={{ background: `${props.tone}1F`, color: props.tone }}
-        >
-          {props.icon}
-        </span>
-      </div>
-      <div className="mt-3 min-h-6">{props.footer}</div>
-    </Card>
+    <div className="flex min-w-0 flex-col gap-1 px-5 py-4">
+      <span className="text-sm text-muted">{props.title}</span>
+      {props.loading ? (
+        <Skeleton.Input active size="small" className="w-16!" />
+      ) : (
+        <span className="text-[26px] leading-tight font-semibold text-ink">{props.value}</span>
+      )}
+      <div className="min-h-5 text-xs">{props.footer}</div>
+    </div>
   )
 }
 
 type Kind = 'arrival' | 'departure'
 
-function useQuickAction() {
+function useQuickAction(onCheckIn: (target: CheckInTarget) => void) {
   const actions = useReservationActions()
 
   return (reservation: Reservation, kind: Kind): ReactNode => {
@@ -85,8 +68,10 @@ function useQuickAction() {
               type="primary"
               size="small"
               disabled={Boolean(error)}
-              loading={busy(actions.checkIn)}
-              onClick={() => actions.checkIn.mutate(code)}
+              loading={actions.checkIn.isPending && actions.checkIn.variables?.code === code}
+              onClick={() =>
+                onCheckIn({ code, roomId: reservation.roomId, roomName: reservation.roomName, guestName: reservation.guest.fullName })
+              }
             >
               Nhận phòng
             </Button>
@@ -106,7 +91,8 @@ function useQuickAction() {
 }
 
 function TodayCard(props: { title: string; kind: Kind; statuses: ReservationStatus[]; date: string }) {
-  const quickAction = useQuickAction()
+  const [checkIn, setCheckIn] = useState<CheckInTarget | null>(null)
+  const quickAction = useQuickAction(setCheckIn)
   const query = useReservationList({
     page: 1,
     pageSize: 50,
@@ -133,7 +119,17 @@ function TodayCard(props: { title: string; kind: Kind; statuses: ReservationStat
         </div>
       ),
     },
-    { title: 'Phòng', dataIndex: 'roomName', key: 'room', responsive: ['md'] },
+    {
+      title: 'Phòng',
+      key: 'room',
+      responsive: ['md'],
+      render: (_, r) => (
+        <span>
+          {r.unitNumber && <b className="mr-1 font-serif">{r.unitNumber}</b>}
+          {r.roomName}
+        </span>
+      ),
+    },
     {
       title: 'Thanh toán',
       key: 'payment',
@@ -171,6 +167,41 @@ function TodayCard(props: { title: string; kind: Kind; statuses: ReservationStat
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Không có khách" /> }}
         />
       )}
+      <CheckInModal target={checkIn} mode="check_in" onClose={() => setCheckIn(null)} />
+    </Card>
+  )
+}
+
+/** Dải tóm tắt phòng trống theo hạng — nối sang sơ đồ phòng. */
+function BoardStrip() {
+  const board = useRoomBoard()
+  if (!board.data) return null
+  const { roomTypes, checkInTime, checkOutTime } = board.data
+  return (
+    <Card
+      className="mb-5"
+      title="Phòng trống theo hạng"
+      extra={<Link to="/so-do-phong">Mở sơ đồ phòng</Link>}
+      styles={{ body: { padding: 0 } }}
+    >
+      <ul className="m-0 grid list-none grid-cols-1 divide-y divide-line p-0 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5 lg:divide-x">
+        {roomTypes.map((t) => (
+          <li key={t.roomId} className="flex flex-col gap-1 px-5 py-4">
+            <span className="truncate text-sm font-semibold text-ink">{t.roomName}</span>
+            <span className="text-sm text-body">
+              <b className={t.vacantNow === 0 ? 'text-danger' : 'text-ink'}>{t.vacantNow}</b> trống ngay ·{' '}
+              <b className="text-ink">{t.inHouse}</b> có khách
+            </span>
+            <span className="text-xs text-muted">
+              Còn bán tối nay: {t.availableTonight === 0 ? 'hết phòng' : `${t.availableTonight}/${t.totalUnits}`}
+              {t.arrivalsPending > 0 && ` · ${t.arrivalsPending} khách chờ nhận`}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="m-0 border-t border-line px-5 py-2.5 text-xs text-muted">
+        Nhận phòng từ {checkInTime} · Trả phòng trước {checkOutTime} — đổi trong Cài đặt homestay.
+      </p>
     </Card>
   )
 }
@@ -263,57 +294,51 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-        <StatCard
+      <div className="mb-5 grid grid-cols-2 overflow-hidden rounded-[4px] border border-line bg-white sm:grid-cols-3 xl:grid-cols-6 [&>*]:outline [&>*]:outline-1 [&>*]:outline-line">
+        <Kpi
           title="Khách đến hôm nay"
           value={data?.arrivalsToday ?? 0}
-          icon={<LoginOutlined />}
-          tone="#2F6F8F"
           loading={stats.isPending}
           footer={link('Xem danh sách', { dateField: 'checkIn', dateFrom: today, dateTo: today })}
         />
-        <StatCard
+        <Kpi
           title="Khách đi hôm nay"
           value={data?.departuresToday ?? 0}
-          icon={<LogoutOutlined />}
-          tone="#8E6BBF"
           loading={stats.isPending}
           footer={link('Xem danh sách', { dateField: 'checkOut', dateFrom: today, dateTo: today })}
         />
-        <StatCard
+        <Kpi
           title="Đang lưu trú"
           value={data?.inHouse ?? 0}
-          icon={<TeamOutlined />}
-          tone="#2E7D5B"
           loading={stats.isPending}
-          footer={link('Xem danh sách', { status: 'checked_in' })}
+          footer={<Link to="/so-do-phong">Xem sơ đồ phòng <RightOutlined /></Link>}
         />
-        <StatCard
+        <Kpi
           title="Chờ thanh toán"
-          value={data?.pendingPayment ?? 0}
-          icon={<WalletOutlined />}
-          tone="#D98A1F"
+          value={<span className={data?.pendingPayment ? 'text-warning' : undefined}>{data?.pendingPayment ?? 0}</span>}
           loading={stats.isPending}
           footer={link('Xử lý ngay', { status: 'pending_payment' })}
         />
-        <StatCard
+        <Kpi
           title="Lấp đầy tối nay"
-          value={`${data?.occupiedUnits ?? 0}/${data?.totalUnits ?? 0}`}
-          suffix="phòng"
-          icon={<HomeOutlined />}
-          tone="#BF882E"
+          value={
+            <>
+              {data?.occupiedUnits ?? 0}
+              <span className="text-base font-normal text-muted"> / {data?.totalUnits ?? 0} phòng</span>
+            </>
+          }
           loading={stats.isPending}
-          footer={<Progress percent={occupancy} size="small" strokeColor="#BF882E" />}
+          footer={<Progress percent={occupancy} size="small" strokeColor="#BF882E" railColor="#F1EBDF" />}
         />
-        <StatCard
+        <Kpi
           title="Doanh thu tháng này"
           value={formatCompactVND(data?.revenueThisMonth ?? 0)}
-          icon={<DollarOutlined />}
-          tone="#0F332C"
           loading={stats.isPending}
-          footer={<span className="text-xs text-muted">Đơn đã thanh toán, nhận phòng trong tháng</span>}
+          footer={<span className="text-muted">Đơn đã thanh toán, nhận phòng trong tháng</span>}
         />
       </div>
+
+      <BoardStrip />
 
       <div className="mb-4 grid gap-4 xl:grid-cols-2">
         <TodayCard title="Khách đến hôm nay" kind="arrival" statuses={['pending_payment', 'confirmed', 'checked_in']} date={today} />

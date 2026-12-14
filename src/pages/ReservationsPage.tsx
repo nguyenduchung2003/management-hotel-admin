@@ -303,7 +303,8 @@ export default function ReservationsPage() {
             columns={columns}
             dataSource={list.data?.items}
             loading={list.isFetching}
-            scroll={{ x: 1400 }}
+            // Body bảng cuộn riêng (header cố định, phân trang luôn hiện). 460px = thanh trên + tiêu đề + tab/bộ lọc + phân trang.
+            scroll={{ x: 1400, y: 'max(320px, calc(100vh - 460px))' }}
             onChange={handleTableChange}
             onRow={(record) => ({
               onClick: () => navigate(`/dat-phong/${record.code}`),

@@ -1,6 +1,7 @@
 import { Alert, App, Button, Checkbox, Form, Input, Modal, Tooltip } from 'antd'
 import { useState } from 'react'
 import { useReservationActions } from '@/api/mutations'
+import { CheckInModal, type CheckInTarget } from '@/components/CheckInModal'
 import type { Reservation } from '@/types/reservation'
 import { formatVND } from '@/utils/money'
 import { actionError, isActionVisible, isFreeCancel, type AdminAction } from '@/utils/reservationRules'
@@ -103,16 +104,28 @@ export function ReservationActions({ reservation }: { reservation: Reservation }
   const actions = useReservationActions()
   const { modal } = App.useApp()
   const [cancelOpen, setCancelOpen] = useState(false)
+  const [roomPick, setRoomPick] = useState<{ target: CheckInTarget; mode: 'check_in' | 'move' } | null>(null)
   const { code } = reservation
+  const target: CheckInTarget = {
+    code,
+    roomId: reservation.roomId,
+    roomName: reservation.roomName,
+    guestName: reservation.guest.fullName,
+    currentUnitId: reservation.unitId,
+  }
 
   const runners: Record<Exclude<AdminAction, 'cancel'>, () => Promise<unknown>> = {
     confirm_payment: () => actions.confirmPayment.mutateAsync(code),
-    check_in: () => actions.checkIn.mutateAsync(code),
+    check_in: () => actions.checkIn.mutateAsync({ code }),
     check_out: () => actions.checkOut.mutateAsync(code),
     no_show: () => actions.noShow.mutateAsync(code),
   }
 
   function ask(action: Exclude<AdminAction, 'cancel'>) {
+    if (action === 'check_in') {
+      setRoomPick({ target, mode: 'check_in' })
+      return
+    }
     const text = CONFIRM_TEXT[action]
     modal.confirm({
       title: text.title,
@@ -163,6 +176,9 @@ export function ReservationActions({ reservation }: { reservation: Reservation }
       })}
       {button('check_in', 'Nhận phòng', { primary: true, loading: actions.checkIn.isPending })}
       {button('check_out', 'Trả phòng', { primary: true, loading: actions.checkOut.isPending })}
+      {reservation.status === 'checked_in' && (
+        <Button onClick={() => setRoomPick({ target, mode: 'move' })}>Đổi phòng</Button>
+      )}
       {button('no_show', 'Không đến', { loading: actions.noShow.isPending })}
       {isActionVisible('cancel', reservation) && (
         <Button danger onClick={() => setCancelOpen(true)}>
@@ -170,6 +186,7 @@ export function ReservationActions({ reservation }: { reservation: Reservation }
         </Button>
       )}
       <CancelModal reservation={reservation} open={cancelOpen} onClose={() => setCancelOpen(false)} />
+      <CheckInModal target={roomPick?.target ?? null} mode={roomPick?.mode ?? 'check_in'} onClose={() => setRoomPick(null)} />
     </>
   )
 }
