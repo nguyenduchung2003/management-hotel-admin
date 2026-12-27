@@ -2,19 +2,30 @@ import { ReloadOutlined } from '@ant-design/icons'
 import { Alert, Button, Card, Drawer, Empty, Segmented, Skeleton, Table, Tag, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { setHousekeeping } from '@/api/admin'
-import { useReservationActions, useSaveMutation } from '@/api/mutations'
+import { useSaveMutation } from '@/api/mutations'
 import { keys, useRoomBoard } from '@/api/queries'
+import { CreateStayButton } from '@/components/calendar/CreateStayButton'
 import { CheckInModal, type CheckInTarget } from '@/components/CheckInModal'
+import type { ConfirmPaymentTarget } from '@/components/ConfirmPaymentModal'
+import { ArrivalAction, DepartureAction } from '@/components/DeskActions'
+import type { CheckOutTarget } from '@/components/CheckOutModal'
+import { useCheckOut } from '@/hooks/useCheckOut'
+import { useConfirmPayment } from '@/hooks/useConfirmPayment'
 import { PageHeader } from '@/components/PageHeader'
 import { QueryError } from '@/components/QueryError'
+import { RoomBlocks } from '@/components/RoomBlocks'
 import { PaymentTag, StatusTag } from '@/components/Tags'
+import { useCan } from '@/hooks/useCan'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import type { Housekeeping } from '@/types/homestay'
 import type { BoardArrival, BoardRoomType, BoardUnit, RoomBoard } from '@/types/reservation'
 import { cn } from '@/utils/cn'
+import { formatVND } from '@/utils/money'
+import { blockRange } from '@/utils/roomBlocks'
 import { HOUSEKEEPING_LABELS } from '@/utils/roomLabels'
+import { earlyNights } from '@/utils/reservationRules'
 import { formatDate, formatDateTime, formatStayDate, guestLabel } from '@/utils/stay'
 
 type Filter = 'all' | 'occupied' | 'vacant' | 'dirty' | 'departing'
@@ -51,6 +62,7 @@ function summary(board: RoomBoard) {
     vacantClean: vacant.filter((u) => u.unit.housekeeping === 'clean').length,
     vacantDirty: vacant.filter((u) => u.unit.housekeeping !== 'clean').length,
     outOfService: board.units.filter((u) => u.state === 'out_of_service').length,
+    blocked: board.units.filter((u) => u.state === 'blocked').length,
     availableTonight: board.roomTypes.reduce((n, t) => n + t.availableTonight, 0),
     departing: occupied.filter((u) => u.stay?.departingToday || u.stay?.overdue).length,
     overdue: occupied.filter((u) => u.stay?.overdue).length,
@@ -62,35 +74,44 @@ function summary(board: RoomBoard) {
 function UnitTile({ item, onOpen }: { item: BoardUnit; onOpen: () => void }) {
   const { unit, stay, state } = item
   const dirty = state === 'vacant' && unit.housekeeping !== 'clean'
+  const off = state === 'out_of_service' || state === 'blocked'
+  // Khoá đêm nay, hoặc khoá sắp tới để lễ tân biết phòng chỉ trống tới hôm đó
+  const block = item.blocks[0]
   let line1 = 'Trống'
   let line2 = HOUSEKEEPING_LABELS[unit.housekeeping]
   if (state === 'occupied' && stay) {
     line1 = stay.guestName
     line2 = stay.overdue
-      ? `Quá giờ trả · ${formatDate(stay.checkOut)}`
+      ? stay.overdueNights > 0
+        ? `Quá ngày trả ${stay.overdueNights} đêm`
+        : `Quá giờ trả · ${formatDate(stay.checkOut)}`
       : stay.departingToday
         ? 'Trả phòng hôm nay'
         : `Đến ${formatDate(stay.checkOut).slice(0, 5)}`
   } else if (state === 'out_of_service') {
     line1 = 'Ngừng phục vụ'
     line2 = unit.note ?? 'Bảo trì'
+  } else if (state === 'blocked' && block) {
+    line1 = `Khoá ${formatDate(block.startDate).slice(0, 5)} – ${formatDate(block.endDate).slice(0, 5)}`
+    line2 = block.reason
   }
+  const upcoming = block && !off ? `Khoá từ đêm ${formatDate(block.startDate).slice(0, 5)}` : null
 
   return (
     <button
       type="button"
       onClick={onOpen}
-      aria-label={`Phòng ${unit.number}: ${line1}, ${line2}`}
+      aria-label={[`Phòng ${unit.number}: ${line1}, ${line2}`, upcoming].filter(Boolean).join(', ')}
       className={cn(
         'group flex min-h-[104px] cursor-pointer flex-col items-start gap-1 rounded-[4px] border px-3.5 py-3 text-left transition-colors',
         state === 'occupied' && 'border-[#C9D9D2] bg-forest-tint hover:border-forest',
         state === 'vacant' && !dirty && 'border-line bg-white hover:border-gold',
         dirty && 'border-[#E7CFA3] bg-gold-tint hover:border-gold',
-        state === 'out_of_service' && 'border-line bg-mist text-muted hover:border-muted',
+        off && 'border-line bg-mist text-muted hover:border-muted',
         stay?.overdue && 'border-danger! bg-[#FBEAE7]',
       )}
       style={
-        state === 'out_of_service'
+        off
           ? { backgroundImage: 'repeating-linear-gradient(135deg, transparent 0 7px, rgba(100,106,102,0.12) 7px 8px)' }
           : undefined
       }
@@ -100,13 +121,27 @@ function UnitTile({ item, onOpen }: { item: BoardUnit; onOpen: () => void }) {
         {stay?.departingToday && !stay.overdue && <span className="text-xs font-semibold text-[#6E4C17]">Đi hôm nay</span>}
         {stay?.overdue && <span className="text-xs font-semibold text-danger">Trả muộn</span>}
       </span>
-      <span className={cn('w-full truncate text-sm font-semibold', state === 'occupied' ? 'text-ink' : 'text-body')}>
+      <span className={cn('w-full text-sm font-semibold', state !== 'blocked' && 'truncate', state === 'occupied' ? 'text-ink' : 'text-body')}>
         {line1}
       </span>
-      <span className={cn('text-xs', dirty ? 'font-semibold text-warning' : stay?.overdue ? 'text-danger' : 'text-muted')}>
+      <span className={cn('w-full truncate text-xs', dirty ? 'font-semibold text-warning' : stay?.overdue ? 'text-danger' : off ? 'text-body' : 'text-muted')}>
         {line2}
       </span>
+      {upcoming && <span className="text-xs text-body">{upcoming}</span>}
     </button>
+  )
+}
+
+/** Ghi chú của một khách chưa nhận phòng: trễ hẹn, chờ thanh toán, còn thiếu bao nhiêu. */
+function ArrivalNotes({ arrival: a }: { arrival: BoardArrival }) {
+  return (
+    <>
+      {a.late && <div className="text-xs font-semibold text-danger">Trễ hẹn từ {formatDate(a.checkIn).slice(0, 5)}</div>}
+      <div className="mt-1 flex flex-wrap gap-y-1">
+        {a.status === 'pending_payment' && <StatusTag status={a.status} />}
+        {(a.status !== 'pending_payment' || a.netPaid > 0) && <PaymentTag status={a.paymentStatus} net={a.netPaid} total={a.total} />}
+      </div>
+    </>
   )
 }
 
@@ -116,14 +151,19 @@ function UnitDrawer({
   onClose,
   onCheckIn,
   onMove,
+  onConfirmPayment,
+  onCheckOut,
 }: {
   item: BoardUnit | null
   board: RoomBoard
   onClose: () => void
   onCheckIn: (arrival: BoardArrival) => void
   onMove: (target: CheckInTarget) => void
+  onConfirmPayment: (target: ConfirmPaymentTarget) => void
+  onCheckOut: (target: CheckOutTarget) => void
 }) {
-  const actions = useReservationActions()
+  const navigate = useNavigate()
+  const can = useCan()
   const housekeeping = useSaveMutation({
     mutationFn: (vars: { id: string; value: Housekeeping }) => setHousekeeping(vars.id, vars.value),
     invalidate: [keys.board, keys.units],
@@ -133,6 +173,8 @@ function UnitDrawer({
 
   const { unit, stay } = item
   const waiting = board.arrivals.filter((a) => a.roomId === unit.roomId)
+  const sellable = (board.roomTypes.find((t) => t.roomId === unit.roomId)?.availableTonight ?? 0) > 0
+  const early = stay ? earlyNights({ status: 'checked_in', checkIn: stay.checkIn, checkOut: stay.checkOut }, board.date) : 0
 
   return (
     <Drawer
@@ -143,7 +185,7 @@ function UnitDrawer({
         <span className="flex items-baseline gap-3">
           <span className="font-serif text-2xl">Phòng {unit.number}</span>
           <span className="text-sm font-normal text-muted">
-            Tầng {unit.floor} · {item.roomName}
+            {unit.floorName} · {item.roomName}
           </span>
         </span>
       }
@@ -168,34 +210,32 @@ function UnitDrawer({
             <dt className="text-muted">Trả phòng</dt>
             <dd className={cn('m-0', stay.overdue && 'font-semibold text-danger')}>
               {formatStayDate(stay.checkOut)}, trước {board.checkOutTime}
-              {stay.overdue && ' · đã quá giờ'}
+              {stay.overdue && (stay.overdueNights > 0 ? ` · quá ${stay.overdueNights} đêm` : ' · đã quá giờ')}
             </dd>
             <dt className="text-muted">Thanh toán</dt>
             <dd className="m-0">
-              <PaymentTag status={stay.paymentStatus} />
+              <PaymentTag status={stay.paymentStatus} net={stay.netPaid} total={stay.total} />
+              {stay.paymentStatus === 'unpaid' && stay.netPaid <= 0 && (
+                <span className="lining-nums tabular-nums">cần thu {formatVND(stay.total)}</span>
+              )}
             </dd>
           </dl>
           <div className="mt-5 flex flex-wrap gap-2">
-            {stay.paymentStatus === 'unpaid' ? (
-              <Button
-                type="primary"
-                loading={actions.confirmPayment.isPending}
-                onClick={() => actions.confirmPayment.mutate(stay.code)}
-              >
-                Xác nhận thanh toán
-              </Button>
-            ) : (
-              <Button
-                type="primary"
-                loading={actions.checkOut.isPending}
-                onClick={() => actions.checkOut.mutate(stay.code, { onSuccess: onClose })}
-              >
-                Trả phòng
-              </Button>
+            {early > 0 && (
+              // Về sớm: phải chọn cách tính phần chưa ở ở chi tiết đơn trước khi trả phòng
+              <Button onClick={() => navigate(`/dat-phong/${stay.code}?tra-som=1`)}>Trả phòng sớm {early} đêm</Button>
+            )}
+            {(early === 0 || stay.paymentStatus === 'unpaid') && (
+              <DepartureAction
+                stay={stay}
+                size="middle"
+                onCollect={() => onConfirmPayment({ code: stay.code, guestName: stay.guestName })}
+                onCheckOut={() => onCheckOut({ code: stay.code, guestName: stay.guestName, checkOut: stay.checkOut, roomNumber: unit.number })}
+              />
             )}
             <Button
               onClick={() =>
-                onMove({ code: stay.code, roomId: unit.roomId, roomName: item.roomName, guestName: stay.guestName, currentUnitId: unit.id })
+                onMove({ code: stay.code, roomId: unit.roomId, roomName: item.roomName, guestName: stay.guestName, checkOut: stay.checkOut, currentUnitId: unit.id })
               }
             >
               Đổi phòng
@@ -215,9 +255,17 @@ function UnitDrawer({
             </>
           }
         />
+      ) : item.state === 'blocked' ? (
+        <Alert
+          className="mb-6"
+          type="warning"
+          showIcon
+          title={`Phòng đang bị khoá ${blockRange(item.blocks[0])}`}
+          description={`${item.blocks[0].reason}. Không bán và không xếp khách tới khi hết khoá hoặc gỡ khoá.`}
+        />
       ) : (
         <section className="mb-6">
-          <h3 className="mt-0 mb-3 text-[15px] font-semibold text-ink">Khách đến hôm nay · {item.roomName}</h3>
+          <h3 className="mt-0 mb-3 text-[15px] font-semibold text-ink">Khách chờ nhận phòng · {item.roomName}</h3>
           {waiting.length === 0 ? (
             <p className="m-0 text-sm text-muted">Không có khách nào của hạng này đang chờ nhận phòng.</p>
           ) : (
@@ -227,18 +275,32 @@ function UnitDrawer({
                   <div className="min-w-0">
                     <div className="truncate font-medium text-ink">{a.guestName}</div>
                     <div className="text-xs text-muted">
-                      {a.code} · đến {a.arrivalTime}
+                      {a.code} · đến {a.arrivalTime || 'chưa rõ giờ'}
                     </div>
+                    <ArrivalNotes arrival={a} />
                   </div>
-                  <Button size="small" type="primary" onClick={() => onCheckIn(a)} disabled={a.status !== 'confirmed'}>
-                    Nhận phòng
-                  </Button>
+                  <ArrivalAction
+                    arrival={a}
+                    onCheckIn={() => onCheckIn(a)}
+                    onCollect={() => onConfirmPayment({ code: a.code, guestName: a.guestName })}
+                  />
                 </li>
               ))}
             </ul>
           )}
+          {can('reservation:create') && (
+            <div className="mt-4">
+              {sellable ? (
+                <CreateStayButton stay={{ start: board.date, end: board.date, roomTypeId: unit.roomId, unitId: unit.id }}>Tạo đơn cho phòng này</CreateStayButton>
+              ) : (
+                <p className="m-0 text-sm text-muted">Hạng này đã bán hết đêm nay, phòng trống đang dành cho khách chờ nhận nên không tạo thêm đơn được.</p>
+              )}
+            </div>
+          )}
         </section>
       )}
+
+      <RoomBlocks key={unit.id} item={item} />
 
       {item.state !== 'occupied' && (
         <section>
@@ -280,7 +342,8 @@ function Kpi({ label, value, of, note, tone }: { label: string; value: number; o
 export default function RoomBoardPage() {
   useDocumentTitle('Sơ đồ phòng')
   const board = useRoomBoard()
-  const actions = useReservationActions()
+  const confirmPayment = useConfirmPayment()
+  const checkOut = useCheckOut({ onDone: () => setOpenId(null) })
   const [filter, setFilter] = useState<Filter>('all')
   const [openId, setOpenId] = useState<string | null>(null)
   const [checkIn, setCheckIn] = useState<CheckInTarget | null>(null)
@@ -305,7 +368,8 @@ export default function RoomBoardPage() {
 
   const data = board.data
   const s = summary(data)
-  const floors = [...new Set(data.units.map((u) => u.unit.floor))]
+  // Máy chủ đã sắp tầng theo thứ tự (level) rồi tên; gồm cả tầng chưa có phòng.
+  const floors = data.floors
   const openItem = data.units.find((u) => u.unit.id === openId) ?? null
   const departing = data.units.filter((u) => u.stay?.departingToday || u.stay?.overdue)
 
@@ -313,6 +377,7 @@ export default function RoomBoardPage() {
     `${s.vacantClean} phòng sạch sẵn sàng`,
     s.arrivals ? `${s.arrivals} khách chưa nhận phòng` : 'không còn khách chờ nhận phòng',
     s.vacantDirty ? `${s.vacantDirty} phòng cần dọn` : null,
+    data.arrivals.some((a) => a.late) ? `${data.arrivals.filter((a) => a.late).length} khách trễ hẹn` : null,
     s.overdue ? `${s.overdue} phòng quá giờ trả (${data.checkOutTime})` : null,
   ]
     .filter(Boolean)
@@ -320,7 +385,12 @@ export default function RoomBoardPage() {
 
   const typeColumns: ColumnsType<BoardRoomType> = [
     { title: 'Hạng phòng', dataIndex: 'roomName', key: 'name', render: (name: string) => <span className="font-medium text-ink">{name}</span> },
-    { title: 'Số phòng', dataIndex: 'totalUnits', key: 'total', align: 'right' },
+    {
+      title: <Tooltip title="Không gồm phòng ngừng phục vụ và phòng bị khoá đêm nay">Số phòng</Tooltip>,
+      dataIndex: 'totalUnits',
+      key: 'total',
+      align: 'right',
+    },
     { title: 'Đang có khách', dataIndex: 'inHouse', key: 'inHouse', align: 'right' },
     { title: 'Trống ngay', dataIndex: 'vacantNow', key: 'vacant', align: 'right' },
     {
@@ -360,16 +430,25 @@ export default function RoomBoardPage() {
               <Segmented<Filter> value={filter} onChange={setFilter} options={FILTERS} aria-label="Lọc phòng" />
             </div>
             <div className="flex flex-col gap-5">
+              {floors.length === 0 && (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Chưa có tầng nào">
+                  <Link to="/hang-phong">Thêm tầng và số phòng</Link>
+                </Empty>
+              )}
               {floors.map((floor) => {
-                const units = data.units.filter((u) => u.unit.floor === floor)
+                const units = data.units.filter((u) => u.unit.floorId === floor.id)
                 const visible = units.filter((u) => matches(u, filter))
                 const names = [...new Set(units.map((u) => u.roomName))].join(', ')
                 return (
-                  <section key={floor} aria-label={`Tầng ${floor}`}>
+                  <section key={floor.id} aria-label={floor.name}>
                     <h3 className="mt-0 mb-2 text-sm font-semibold text-ink">
-                      Tầng {floor} <span className="font-normal text-muted">· {names}</span>
+                      {floor.name} {names && <span className="font-normal text-muted">· {names}</span>}
                     </h3>
-                    {visible.length === 0 ? (
+                    {units.length === 0 ? (
+                      <p className="m-0 text-sm text-muted">
+                        Tầng chưa có phòng. <Link to="/hang-phong">Thêm số phòng</Link>
+                      </p>
+                    ) : visible.length === 0 ? (
                       <p className="m-0 text-sm text-muted">Không có phòng phù hợp bộ lọc.</p>
                     ) : (
                       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
@@ -387,7 +466,7 @@ export default function RoomBoardPage() {
               <li className="flex items-center gap-2"><span className="size-3 rounded-[2px] border border-line bg-white" /> Trống, đã dọn</li>
               <li className="flex items-center gap-2"><span className="size-3 rounded-[2px] border border-[#E7CFA3] bg-gold-tint" /> Trống, cần dọn</li>
               <li className="flex items-center gap-2"><span className="size-3 rounded-[2px] border border-danger bg-[#FBEAE7]" /> Quá giờ trả phòng</li>
-              <li className="flex items-center gap-2"><span className="size-3 rounded-[2px] border border-line bg-mist" /> Ngừng phục vụ</li>
+              <li className="flex items-center gap-2"><span className="size-3 rounded-[2px] border border-line bg-mist" /> Ngừng phục vụ hoặc đang khoá</li>
             </ul>
           </Card>
 
@@ -426,7 +505,7 @@ export default function RoomBoardPage() {
                       <span className="min-w-0 truncate">
                         <Link to={`/dat-phong/${a.code}`}>{a.guestName}</Link> · {a.roomName}
                       </span>
-                      <Button size="small" onClick={() => setMove({ code: a.code, roomId: a.roomId, roomName: a.roomName, guestName: a.guestName })}>
+                      <Button size="small" onClick={() => setMove({ code: a.code, roomId: a.roomId, roomName: a.roomName, guestName: a.guestName, checkOut: a.checkOut })}>
                         Gán phòng
                       </Button>
                     </li>
@@ -437,7 +516,7 @@ export default function RoomBoardPage() {
           )}
           <Card title={`Khách đến chưa nhận phòng (${data.arrivals.length})`} styles={{ body: { padding: '4px 20px 12px' } }}>
             {data.arrivals.length === 0 ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Đã nhận phòng cho tất cả khách đến hôm nay" />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Đã nhận phòng cho tất cả khách đến" />
             ) : (
               <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
                 {data.arrivals.map((a) => {
@@ -449,30 +528,16 @@ export default function RoomBoardPage() {
                           {a.guestName}
                         </Link>
                         <div className="text-xs text-muted">
-                          {a.roomName} · {a.nights} đêm · đến {a.arrivalTime}
+                          {a.roomName} · {a.nights} đêm · đến {a.arrivalTime || 'chưa rõ giờ'}
                         </div>
-                        {a.status === 'pending_payment' && <StatusTag status={a.status} />}
+                        <ArrivalNotes arrival={a} />
                       </div>
-                      {a.status === 'confirmed' ? (
-                        <Tooltip title={type && type.vacantNow === 0 ? 'Hạng này chưa có phòng trống' : undefined}>
-                          <Button
-                            size="small"
-                            type="primary"
-                            disabled={!type || type.vacantNow === 0}
-                            onClick={() => setCheckIn({ code: a.code, roomId: a.roomId, roomName: a.roomName, guestName: a.guestName })}
-                          >
-                            Nhận phòng
-                          </Button>
-                        </Tooltip>
-                      ) : (
-                        <Button
-                          size="small"
-                          loading={actions.confirmPayment.isPending && actions.confirmPayment.variables === a.code}
-                          onClick={() => actions.confirmPayment.mutate(a.code)}
-                        >
-                          Đã thanh toán
-                        </Button>
-                      )}
+                      <ArrivalAction
+                        arrival={a}
+                        blocked={!type || type.vacantNow === 0 ? 'Hạng này chưa có phòng trống' : undefined}
+                        onCheckIn={() => setCheckIn({ code: a.code, roomId: a.roomId, roomName: a.roomName, guestName: a.guestName, checkOut: a.checkOut })}
+                        onCollect={() => confirmPayment.open({ code: a.code, guestName: a.guestName })}
+                      />
                     </li>
                   )
                 })}
@@ -493,24 +558,21 @@ export default function RoomBoardPage() {
                           <span className="font-serif">{unit.number}</span> · {stay.guestName}
                         </span>
                         <div className={cn('text-xs', stay.overdue ? 'font-semibold text-danger' : 'text-muted')}>
-                          {stay.overdue ? `Quá giờ trả phòng (${data.checkOutTime})` : `Trả trước ${data.checkOutTime}`}
-                          {stay.paymentStatus === 'unpaid' && ' · chưa thanh toán'}
+                          {stay.overdueNights > 0
+                            ? `Quá ngày trả ${stay.overdueNights} đêm`
+                            : stay.overdue
+                              ? `Quá giờ trả phòng (${data.checkOutTime})`
+                              : `Trả trước ${data.checkOutTime}`}
+                          {stay.paymentStatus === 'unpaid' && ` · còn thiếu ${formatVND(Math.max(0, stay.total - stay.netPaid))}`}
                         </div>
                       </div>
-                      {stay.paymentStatus === 'unpaid' ? (
-                        <Button size="small" onClick={() => actions.confirmPayment.mutate(stay.code)}>
-                          Thu tiền
-                        </Button>
-                      ) : (
-                        <Button
-                          size="small"
-                          type="primary"
-                          loading={actions.checkOut.isPending && actions.checkOut.variables === stay.code}
-                          onClick={() => actions.checkOut.mutate(stay.code)}
-                        >
-                          Trả phòng
-                        </Button>
-                      )}
+                      <DepartureAction
+                        stay={stay}
+                        onCollect={() => confirmPayment.open({ code: stay.code, guestName: stay.guestName })}
+                        onCheckOut={() =>
+                          checkOut.open({ code: stay.code, guestName: stay.guestName, checkOut: stay.checkOut, roomNumber: unit.number })
+                        }
+                      />
                     </li>
                   ) : null,
                 )}
@@ -518,6 +580,11 @@ export default function RoomBoardPage() {
             )}
           </Card>
 
+          {s.blocked > 0 && (
+            <p className="m-0 text-sm text-muted">
+              <Tag className="mr-1">{s.blocked}</Tag> phòng bị khoá đêm nay, không tính vào số phòng bán đêm nay.
+            </p>
+          )}
           {s.outOfService > 0 && (
             <p className="m-0 text-sm text-muted">
               <Tag className="mr-1">{s.outOfService}</Tag> phòng ngừng phục vụ, không tính vào số phòng bán.
@@ -530,9 +597,15 @@ export default function RoomBoardPage() {
         item={openItem}
         board={data}
         onClose={() => setOpenId(null)}
-        onCheckIn={(a) => setCheckIn({ code: a.code, roomId: a.roomId, roomName: a.roomName, guestName: a.guestName })}
+        onCheckIn={(a) =>
+          setCheckIn({ code: a.code, roomId: a.roomId, roomName: a.roomName, guestName: a.guestName, checkOut: a.checkOut, preferredUnitId: openItem?.unit.id })
+        }
         onMove={setMove}
+        onConfirmPayment={confirmPayment.open}
+        onCheckOut={checkOut.open}
       />
+      {confirmPayment.modal}
+      {checkOut.modal}
       <CheckInModal target={checkIn} mode="check_in" onClose={() => setCheckIn(null)} />
       <CheckInModal target={move} mode="move" onClose={() => setMove(null)} />
     </>

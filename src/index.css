@@ -48,11 +48,28 @@
 }
 
 @layer components {
+	/* Nút hiện / ẩn mật khẩu: vùng bấm tối thiểu 24px, không đổi vị trí icon. */
+	.ant-input-password-icon {
+		padding: 6px;
+		margin: -6px;
+	}
+
 	/* Tiêu đề trang: Playfair như site khách */
 	.page-title {
 		font-family: var(--font-serif);
 		font-weight: 600;
 		letter-spacing: -0.01em;
+	}
+
+	/* Chữ trên Tag màu: màu mặc định của antd chỉ đạt khoảng 3:1 trên nền nhạt, cần ≥ 4.5:1 */
+	.ant-tag.ant-tag-green {
+		color: #237804;
+	}
+	.ant-tag.ant-tag-gold {
+		color: #8a5a00;
+	}
+	.ant-tag.ant-tag-orange {
+		color: #a34700;
 	}
 }
 
@@ -63,4 +80,21 @@
 		transition-duration: 0.01ms !important;
 		animation-duration: 0.01ms !important;
 	}
+}
+
+/* In hoá đơn: chỉ phần .invoice-print hiện ra (modal hoá đơn nằm trong portal của body). */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .invoice-print,
+  .invoice-print * {
+    visibility: visible;
+  }
+  .invoice-print {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    padding: 0;
+  }
 }

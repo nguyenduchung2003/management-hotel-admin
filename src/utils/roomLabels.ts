@@ -1,4 +1,4 @@
-import type { AmenityId, Housekeeping, RoomCategory } from '@/types/homestay'
+import type { Housekeeping } from '@/types/homestay'
 import type { GalleryCategory, OfferCategory, Schedule } from '@/types/content'
 import { todayISO } from './stay'
 
@@ -6,32 +6,6 @@ export const HOUSEKEEPING_LABELS: Record<Housekeeping, string> = {
   clean: 'Đã dọn',
   dirty: 'Cần dọn',
   inspecting: 'Đang kiểm tra',
-}
-
-export const CATEGORY_LABELS: Record<RoomCategory, string> = {
-  standard: 'Standard',
-  deluxe: 'Deluxe',
-  suite: 'Suite',
-  family: 'Gia đình',
-  duplex: 'Duplex',
-}
-
-export const AMENITY_LABELS: Record<AmenityId, string> = {
-  wifi: 'Wi-Fi tốc độ cao',
-  'air-conditioner': 'Điều hoà 2 chiều',
-  'smart-tv': 'Smart TV',
-  shower: 'Phòng tắm đứng',
-  bathtub: 'Bồn tắm nằm',
-  minibar: 'Minibar & ấm siêu tốc',
-  safe: 'Két sắt điện tử',
-  toiletries: 'Đồ dùng tắm cao cấp',
-  'cotton-linen': 'Chăn ga cotton',
-  housekeeping: 'Dọn phòng hằng ngày',
-  breakfast: 'Bữa sáng',
-  balcony: 'Ban công riêng',
-  'non-smoking': 'Không hút thuốc',
-  'work-desk': 'Bàn làm việc',
-  skylight: 'Giếng trời',
 }
 
 export const OFFER_CATEGORY_LABELS: Record<OfferCategory, string> = {

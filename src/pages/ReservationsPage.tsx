@@ -5,6 +5,7 @@ import type { ColumnsType, SorterResult } from 'antd/es/table/interface'
 import dayjs, { type Dayjs } from 'dayjs'
 import { Link, useNavigate } from 'react-router'
 import { useReservationList, useRooms, useStats } from '@/api/queries'
+import { useSourceLabel } from '@/api/lookups'
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import {
   DEFAULT_QUERY,
@@ -21,6 +22,7 @@ import type {
   PaymentStatus,
   Reservation,
   ReservationDateField,
+  ReservationQueue,
   ReservationSortField,
   ReservationSource,
   ReservationStatus,
@@ -42,10 +44,19 @@ const DATE_FIELD_OPTIONS: { value: ReservationDateField; label: string }[] = [
   { value: 'createdAt', label: 'Ngày tạo' },
 ]
 
+const QUEUE_LABELS: Record<ReservationQueue, string> = {
+  arrivals: 'Khách đến hôm nay, gồm khách tới muộn',
+  departures: 'Khách đi hôm nay, gồm khách quá ngày trả',
+}
+
+/** Đơn đã đóng không còn khoản phải thu nên không hiện “còn …”. */
+const isClosed = (r: Reservation) => r.status === 'cancelled' || r.status === 'no_show'
+
 const SORT_KEYS: ReservationSortField[] = ['checkIn', 'createdAt', 'total']
 
 export default function ReservationsPage() {
   useDocumentTitle('Đặt phòng')
+  const sourceLabel = useSourceLabel()
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
   const query = useAppSelector((state) => state.reservationFilters.query)
@@ -54,6 +65,7 @@ export default function ReservationsPage() {
   const rooms = useRooms()
 
   const counts = stats.data?.statusCounts
+  const newWebOrders = stats.data?.newWebOrders
   const tabItems = [
     { key: 'all', label: `Tất cả${counts ? ` (${counts.all})` : ''}` },
     ...STATUS_ORDER.map((status) => ({
@@ -69,7 +81,9 @@ export default function ReservationsPage() {
       query.roomId ||
       query.source ||
       query.dateFrom ||
-      query.dateTo,
+      query.dateTo ||
+      query.queue ||
+      query.unseen,
   )
 
   const range: [Dayjs, Dayjs] | null =
@@ -81,14 +95,30 @@ export default function ReservationsPage() {
       dataIndex: 'code',
       key: 'code',
       width: 170,
-      render: (code: string) => (
-        <Link
-          to={`/dat-phong/${code}`}
-          onClick={(event) => event.stopPropagation()}
-          className="font-medium whitespace-nowrap"
-        >
-          {code}
-        </Link>
+      render: (code: string, r) => (
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Link
+            to={`/dat-phong/${code}`}
+            onClick={(event) => event.stopPropagation()}
+            className="font-medium whitespace-nowrap"
+          >
+            {code}
+          </Link>
+          {r.source === 'website' && r.seen === false && <Tag color="gold">Mới</Tag>}
+          {r.groupCode && (
+            <button
+              type="button"
+              title="Xem các phòng cùng đoàn"
+              onClick={(event) => {
+                event.stopPropagation()
+                dispatch(setFilters({ keyword: r.groupCode }))
+              }}
+              className="cursor-pointer border-0 bg-transparent p-0 text-xs whitespace-nowrap text-muted underline-offset-2 hover:underline"
+            >
+              Đoàn {r.groupCode}
+            </button>
+          )}
+        </span>
       ),
     },
     {
@@ -99,7 +129,8 @@ export default function ReservationsPage() {
         <div className="min-w-0">
           <div className="truncate font-medium text-ink">{r.guest.fullName}</div>
           <div className="truncate text-xs text-muted">
-            {r.guest.phone} · {r.guest.email}
+            {r.guest.phone}
+            {r.guest.email && ` · ${r.guest.email}`}
           </div>
         </div>
       ),
@@ -111,7 +142,7 @@ export default function ReservationsPage() {
       render: (_, r) => (
         <div>
           <div>{r.roomName}</div>
-          <div className="text-xs text-muted">{r.ratePlanName}</div>
+          {r.roomNumber && <div className="text-xs text-muted">Phòng {r.roomNumber}</div>}
         </div>
       ),
     },
@@ -144,8 +175,10 @@ export default function ReservationsPage() {
     {
       title: 'Thanh toán',
       key: 'payment',
-      width: 140,
-      render: (_, r) => <PaymentTag status={r.paymentStatus} />,
+      width: 180,
+      render: (_, r) => (
+        <PaymentTag status={r.paymentStatus} net={isClosed(r) ? undefined : r.netPaid} total={r.quote.total} />
+      ),
     },
     {
       title: 'Trạng thái',
@@ -157,7 +190,7 @@ export default function ReservationsPage() {
       title: 'Nguồn',
       key: 'source',
       width: 110,
-      render: (_, r) => <Tag>{SOURCE_LABELS[r.source]}</Tag>,
+      render: (_, r) => <Tag>{sourceLabel(r)}</Tag>,
     },
     {
       title: 'Tạo lúc',
@@ -227,13 +260,15 @@ export default function ReservationsPage() {
             key={query.keyword ?? ''}
             allowClear
             defaultValue={query.keyword}
-            placeholder="Mã, tên khách, email, số điện thoại…"
+            placeholder="Tên (không cần dấu), SĐT, số phòng, mã đơn, mã đoàn"
+            aria-label="Tìm đặt phòng"
             onSearch={(value) => dispatch(setFilters({ keyword: value.trim() || undefined }))}
-            className="w-full sm:w-72"
+            className="w-full sm:w-88"
           />
           <Select<PaymentStatus>
             allowClear
             placeholder="Thanh toán"
+            aria-label="Lọc theo thanh toán"
             value={query.paymentStatus}
             onChange={(value) => dispatch(setFilters({ paymentStatus: value }))}
             options={(Object.keys(PAYMENT_STATUS_LABELS) as PaymentStatus[]).map((value) => ({
@@ -245,6 +280,7 @@ export default function ReservationsPage() {
           <Select<string>
             allowClear
             placeholder="Hạng phòng"
+            aria-label="Lọc theo hạng phòng"
             value={query.roomId}
             onChange={(value) => dispatch(setFilters({ roomId: value }))}
             loading={rooms.isPending}
@@ -254,12 +290,14 @@ export default function ReservationsPage() {
           <Select<ReservationSource>
             allowClear
             placeholder="Nguồn đặt"
+            aria-label="Lọc theo nguồn đặt"
             value={query.source}
             onChange={(value) => dispatch(setFilters({ source: value }))}
             options={toOptions(SOURCE_LABELS)}
             className="w-full sm:w-36"
           />
           <Select<ReservationDateField>
+            aria-label="Khoảng ngày tính theo"
             value={query.dateField ?? 'checkIn'}
             onChange={(value) => dispatch(setFilters({ dateField: value }))}
             options={DATE_FIELD_OPTIONS}
@@ -285,6 +323,26 @@ export default function ReservationsPage() {
             }
             className="w-full sm:w-auto"
           />
+          <Button
+            type={query.unseen ? 'primary' : 'default'}
+            aria-pressed={Boolean(query.unseen)}
+            onClick={() => dispatch(setFilters({ unseen: query.unseen ? undefined : true }))}
+          >
+            Đơn web mới{newWebOrders === undefined ? '' : ` (${newWebOrders})`}
+          </Button>
+          {query.queue && (
+            <Tag
+              color="gold"
+              closable={{ closeIcon: true, 'aria-label': 'Bỏ lọc việc hôm nay' }}
+              onClose={(event) => {
+                event.preventDefault()
+                dispatch(setFilters({ queue: undefined }))
+              }}
+              className="me-0! whitespace-normal!"
+            >
+              {QUEUE_LABELS[query.queue]}
+            </Tag>
+          )}
           {hasFilter && (
             <Button type="link" onClick={() => dispatch(resetFilters())}>
               Xoá bộ lọc
@@ -302,9 +360,10 @@ export default function ReservationsPage() {
             childrenColumnName={NO_NESTED_ROWS}
             columns={columns}
             dataSource={list.data?.items}
-            loading={list.isFetching}
+            // Không dùng isFetching: danh sách tự làm mới mỗi 30 giây, bảng sẽ nháy
+            loading={list.isPending || list.isPlaceholderData}
             // Body bảng cuộn riêng (header cố định, phân trang luôn hiện). 460px = thanh trên + tiêu đề + tab/bộ lọc + phân trang.
-            scroll={{ x: 1400, y: 'max(320px, calc(100vh - 460px))' }}
+            scroll={{ x: 1440, y: 'max(320px, calc(100vh - 460px))' }}
             onChange={handleTableChange}
             onRow={(record) => ({
               onClick: () => navigate(`/dat-phong/${record.code}`),

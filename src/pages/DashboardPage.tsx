@@ -1,22 +1,25 @@
 import { LoginOutlined, LogoutOutlined, RightOutlined } from '@ant-design/icons'
-import { Button, Card, Empty, Progress, Skeleton, Table, Tooltip } from 'antd'
+import { Button, Card, Empty, Progress, Skeleton, Table } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { useReservationActions } from '@/api/mutations'
 import { useReservationList, useRoomBoard, useStats } from '@/api/queries'
+import { useSourceLabel } from '@/api/lookups'
 import { useAppDispatch } from '@/app/hooks'
 import { resetFilters, setFilters } from '@/app/slices/reservationFiltersSlice'
 import { PageHeader } from '@/components/PageHeader'
 import { CheckInModal, type CheckInTarget } from '@/components/CheckInModal'
+import { ArrivalAction, DepartureAction } from '@/components/DeskActions'
+import { useCheckOut } from '@/hooks/useCheckOut'
+import { useConfirmPayment } from '@/hooks/useConfirmPayment'
 import { QueryError } from '@/components/QueryError'
 import { PaymentTag, StatusTag } from '@/components/Tags'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import type { Reservation, ReservationStatus } from '@/types/reservation'
 import { formatCompactVND, formatVND } from '@/utils/money'
-import { actionError } from '@/utils/reservationRules'
-import { NO_NESTED_ROWS, SOURCE_LABELS, STATUS_LABELS, STATUS_ORDER } from '@/utils/reservationLabels'
-import { formatDateTime, formatStayDate, guestLabel, todayISO } from '@/utils/stay'
+import { overdueNights } from '@/utils/reservationRules'
+import { NO_NESTED_ROWS, STATUS_LABELS, STATUS_ORDER } from '@/utils/reservationLabels'
+import { formatDate, formatDateTime, formatStayDate, guestLabel, todayISO } from '@/utils/stay'
 
 const BAR_COLOR: Record<ReservationStatus, string> = {
   pending_payment: '#D98A1F',
@@ -44,65 +47,45 @@ function Kpi(props: { title: string; value: ReactNode; footer?: ReactNode; loadi
 
 type Kind = 'arrival' | 'departure'
 
-function useQuickAction(onCheckIn: (target: CheckInTarget) => void) {
-  const actions = useReservationActions()
-
-  return (reservation: Reservation, kind: Kind): ReactNode => {
-    const { code } = reservation
-    const busy = (mutation: { isPending: boolean; variables?: unknown }) =>
-      mutation.isPending && mutation.variables === code
-
-    if (reservation.status === 'pending_payment' || (kind === 'departure' && reservation.status === 'checked_in' && reservation.paymentStatus === 'unpaid')) {
-      return (
-        <Button size="small" loading={busy(actions.confirmPayment)} onClick={() => actions.confirmPayment.mutate(code)}>
-          Xác nhận thanh toán
-        </Button>
-      )
-    }
-    if (reservation.status === 'confirmed') {
-      const error = actionError('check_in', reservation)
-      return (
-        <Tooltip title={error}>
-          <span>
-            <Button
-              type="primary"
-              size="small"
-              disabled={Boolean(error)}
-              loading={actions.checkIn.isPending && actions.checkIn.variables?.code === code}
-              onClick={() =>
-                onCheckIn({ code, roomId: reservation.roomId, roomName: reservation.roomName, guestName: reservation.guest.fullName })
-              }
-            >
-              Nhận phòng
-            </Button>
-          </span>
-        </Tooltip>
-      )
-    }
-    if (reservation.status === 'checked_in' && kind === 'departure') {
-      return (
-        <Button type="primary" size="small" loading={busy(actions.checkOut)} onClick={() => actions.checkOut.mutate(code)}>
-          Trả phòng
-        </Button>
-      )
-    }
-    return <span className="text-xs text-muted">{STATUS_LABELS[reservation.status].label}</span>
-  }
+/** Dòng nhắc dưới tên khách: tới muộn từ hôm trước / ở quá ngày trả. */
+function lateNote(r: Reservation, kind: Kind, today: string): string | null {
+  if (kind === 'arrival') return r.checkIn < today && r.status !== 'checked_in' ? `Trễ hẹn từ ${formatDate(r.checkIn).slice(0, 5)}` : null
+  const nights = overdueNights(r, today)
+  return nights > 0 ? `Quá ngày trả ${nights} đêm` : null
 }
 
-function TodayCard(props: { title: string; kind: Kind; statuses: ReservationStatus[]; date: string }) {
+function TodayCard(props: { title: string; kind: Kind; date: string }) {
   const [checkIn, setCheckIn] = useState<CheckInTarget | null>(null)
-  const quickAction = useQuickAction(setCheckIn)
+  const confirmPayment = useConfirmPayment()
+  const checkOut = useCheckOut()
   const query = useReservationList({
     page: 1,
     pageSize: 50,
-    dateField: props.kind === 'arrival' ? 'checkIn' : 'checkOut',
-    dateFrom: props.date,
-    dateTo: props.date,
+    queue: props.kind === 'arrival' ? 'arrivals' : 'departures',
     sortField: 'checkIn',
     sortOrder: 'asc',
   })
-  const rows = (query.data?.items ?? []).filter((r) => props.statuses.includes(r.status))
+  const rows = query.data?.items ?? []
+
+  function action(r: Reservation) {
+    const guest = { code: r.code, guestName: r.guest.fullName }
+    const collect = () => confirmPayment.open(guest)
+    if (props.kind === 'arrival' && (r.status === 'pending_payment' || r.status === 'confirmed')) {
+      return (
+        <ArrivalAction arrival={r} onCollect={collect} onCheckIn={() => setCheckIn({ ...guest, roomId: r.roomId, roomName: r.roomName, checkOut: r.checkOut })} />
+      )
+    }
+    if (props.kind === 'departure' && r.status === 'checked_in') {
+      return (
+        <DepartureAction
+          stay={r}
+          onCollect={collect}
+          onCheckOut={() => checkOut.open({ ...guest, checkOut: r.checkOut, roomNumber: r.roomNumber })}
+        />
+      )
+    }
+    return <span className="text-xs text-muted">{STATUS_LABELS[r.status].label}</span>
+  }
 
   const columns: ColumnsType<Reservation> = [
     {
@@ -116,6 +99,9 @@ function TodayCard(props: { title: string; kind: Kind; statuses: ReservationStat
           <div className="text-xs text-muted">
             {r.code} · {guestLabel(r.adults, r.children)}
           </div>
+          {lateNote(r, props.kind, props.date) && (
+            <div className="text-xs font-semibold text-danger">{lateNote(r, props.kind, props.date)}</div>
+          )}
         </div>
       ),
     },
@@ -125,7 +111,7 @@ function TodayCard(props: { title: string; kind: Kind; statuses: ReservationStat
       responsive: ['md'],
       render: (_, r) => (
         <span>
-          {r.unitNumber && <b className="mr-1 font-serif">{r.unitNumber}</b>}
+          {r.roomNumber && <b className="mr-1 font-serif">{r.roomNumber}</b>}
           {r.roomName}
         </span>
       ),
@@ -134,9 +120,9 @@ function TodayCard(props: { title: string; kind: Kind; statuses: ReservationStat
       title: 'Thanh toán',
       key: 'payment',
       responsive: ['lg'],
-      render: (_, r) => <PaymentTag status={r.paymentStatus} />,
+      render: (_, r) => <PaymentTag status={r.paymentStatus} net={r.netPaid} total={r.quote.total} />,
     },
-    { title: '', key: 'action', align: 'right', render: (_, r) => quickAction(r, props.kind) },
+    { title: '', key: 'action', align: 'right', render: (_, r) => action(r) },
   ]
 
   return (
@@ -146,7 +132,7 @@ function TodayCard(props: { title: string; kind: Kind; statuses: ReservationStat
         <span className="flex items-center gap-2">
           {props.kind === 'arrival' ? <LoginOutlined /> : <LogoutOutlined />}
           {props.title}
-          {query.data && <span className="text-sm font-normal text-muted">({rows.length})</span>}
+          {query.data && <span className="text-sm font-normal text-muted">({query.data.total})</span>}
         </span>
       }
       styles={{ body: { padding: 0 } }}
@@ -168,6 +154,13 @@ function TodayCard(props: { title: string; kind: Kind; statuses: ReservationStat
         />
       )}
       <CheckInModal target={checkIn} mode="check_in" onClose={() => setCheckIn(null)} />
+      {confirmPayment.modal}
+      {checkOut.modal}
+      {query.data && query.data.total > rows.length && (
+        <p className="m-0 border-t border-line px-5 py-2.5 text-xs text-muted">
+          Đang hiện {rows.length}/{query.data.total} khách. Xem đủ ở trang Đặt phòng.
+        </p>
+      )}
     </Card>
   )
 }
@@ -208,6 +201,7 @@ function BoardStrip() {
 
 export default function DashboardPage() {
   useDocumentTitle('Tổng quan')
+  const sourceLabel = useSourceLabel()
   const navigate = useNavigate()
   const dispatch = useAppDispatch()
   const stats = useStats()
@@ -264,7 +258,7 @@ export default function DashboardPage() {
       title: 'Nguồn',
       dataIndex: 'source',
       responsive: ['lg'],
-      render: (source: Reservation['source']) => SOURCE_LABELS[source],
+      render: (_: unknown, r: Reservation) => sourceLabel(r),
     },
     { title: 'Tổng tiền', key: 'total', align: 'right', render: (_, r) => formatVND(r.quote.total) },
     { title: 'Trạng thái', key: 'status', render: (_, r) => <StatusTag status={r.status} /> },
@@ -299,13 +293,23 @@ export default function DashboardPage() {
           title="Khách đến hôm nay"
           value={data?.arrivalsToday ?? 0}
           loading={stats.isPending}
-          footer={link('Xem danh sách', { dateField: 'checkIn', dateFrom: today, dateTo: today })}
+          footer={
+            <>
+              {link('Xem danh sách', { queue: 'arrivals' })}
+              {data && data.lateArrivals > 0 && <div className="font-semibold text-danger">{data.lateArrivals} khách trễ hẹn</div>}
+            </>
+          }
         />
         <Kpi
           title="Khách đi hôm nay"
           value={data?.departuresToday ?? 0}
           loading={stats.isPending}
-          footer={link('Xem danh sách', { dateField: 'checkOut', dateFrom: today, dateTo: today })}
+          footer={
+            <>
+              {link('Xem danh sách', { queue: 'departures' })}
+              {data && data.overdueDepartures > 0 && <div className="font-semibold text-danger">{data.overdueDepartures} khách quá ngày trả</div>}
+            </>
+          }
         />
         <Kpi
           title="Đang lưu trú"
@@ -328,21 +332,21 @@ export default function DashboardPage() {
             </>
           }
           loading={stats.isPending}
-          footer={<Progress percent={occupancy} size="small" strokeColor="#BF882E" railColor="#F1EBDF" />}
+          footer={<Progress aria-label="Lấp đầy tối nay" percent={occupancy} size="small" strokeColor="#BF882E" railColor="#F1EBDF" />}
         />
         <Kpi
-          title="Doanh thu tháng này"
+          title="Thực thu tháng này"
           value={formatCompactVND(data?.revenueThisMonth ?? 0)}
           loading={stats.isPending}
-          footer={<span className="text-muted">Đơn đã thanh toán, nhận phòng trong tháng</span>}
+          footer={<span className="text-muted">Thu trừ hoàn, đơn nhận phòng trong tháng</span>}
         />
       </div>
 
       <BoardStrip />
 
       <div className="mb-4 grid gap-4 xl:grid-cols-2">
-        <TodayCard title="Khách đến hôm nay" kind="arrival" statuses={['pending_payment', 'confirmed', 'checked_in']} date={today} />
-        <TodayCard title="Khách đi hôm nay" kind="departure" statuses={['checked_in', 'checked_out']} date={today} />
+        <TodayCard title="Khách đến hôm nay" kind="arrival" date={today} />
+        <TodayCard title="Khách đi hôm nay" kind="departure" date={today} />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
@@ -390,7 +394,7 @@ export default function DashboardPage() {
                       <span>{STATUS_LABELS[status].label}</span>
                       <b className="text-ink">{count}</b>
                     </button>
-                    <Progress percent={percent} showInfo={false} size="small" strokeColor={BAR_COLOR[status]} />
+                    <Progress aria-label={`Tỷ lệ ${STATUS_LABELS[status].label}`} percent={percent} showInfo={false} size="small" strokeColor={BAR_COLOR[status]} />
                   </li>
                 )
               })}

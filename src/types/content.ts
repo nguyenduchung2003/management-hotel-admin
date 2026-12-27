@@ -92,6 +92,9 @@ export interface SiteImages {
 	bestPricePopup: string;
 }
 
+/** Phần cài đặt ai đăng nhập cũng đọc được (in hoá đơn, phiếu chốt ca, đầu trang). */
+export type HomestayInfo = Pick<HomestaySettings, "name" | "address" | "phone" | "email" | "checkInTime" | "checkOutTime" | "weekendDays" | "logoUrl" | "maxNights" | "childAgeLimit" | "childFreeAge">;
+
 export interface HomestaySettings {
 	name: string;
 	tagline: string;
@@ -105,6 +108,26 @@ export interface HomestaySettings {
 	checkInTime: string;
 	/** HH:mm — giờ trả phòng tiêu chuẩn; quá giờ này khách chưa trả bị đánh dấu "trả muộn". */
 	checkOutTime: string;
+	/** Các đêm tính giá cuối tuần (ISO: 1 = thứ Hai … 7 = Chủ nhật); rỗng = không có giá cuối tuần. */
+	weekendDays: number[];
+	/** Số ngày giữ giấy tờ khách lưu trú sau khi trả phòng / huỷ. */
+	guestDocumentRetentionDays?: number;
+	/** % đặt cọc online chung (0–90); 0 = tắt, khách luôn trả đủ. */
+	depositPercent: number;
+	/** Số phòng tối đa một lần đặt trên website. */
+	maxRoomsPerBooking: number;
+	/** Số đêm tối đa một kỳ lưu trú. */
+	maxNights: number;
+	/** Số phút giữ phòng chờ chuyển khoản. */
+	paymentHoldMinutes: number;
+	/** Trẻ em = dưới chừng này tuổi. */
+	childAgeLimit: number;
+	/** Dưới chừng này tuổi ở miễn phí khi dùng giường có sẵn. */
+	childFreeAge: number;
+	/** Số ngày giữ tên, SĐT, email khách sau khi đơn kết thúc; 0 = không tự xoá. */
+	contactRetentionDays: number;
+	/** Rỗng = dùng chữ cái đầu của tên homestay. */
+	logoUrl: string;
 	foundedYear: number;
 	roomCount: number;
 	rating: number;

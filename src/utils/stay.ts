@@ -7,6 +7,16 @@ export function todayISO(): string {
 	return dayjs().format(DATE_FORMAT);
 }
 
+/** Giờ hiện tại (0–23). */
+export function nowHour(): number {
+	return dayjs().hour();
+}
+
+/** "2026-11-20", 1 → "2026-11-21" */
+export function addDays(isoDate: string, days: number): string {
+	return dayjs(isoDate).add(days, 'day').format(DATE_FORMAT);
+}
+
 export function nightsBetween(checkIn: string, checkOut: string): number {
 	return Math.max(1, dayjs(checkOut).diff(dayjs(checkIn), 'day'));
 }

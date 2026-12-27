@@ -1,9 +1,8 @@
 import { useEffect } from 'react'
-
-const SUFFIX = 'Quản trị · Tên Homestay'
+import { rememberedHomestayName } from '@/utils/homestayName'
 
 export function useDocumentTitle(title: string) {
   useEffect(() => {
-    document.title = title ? `${title} · ${SUFFIX}` : SUFFIX
+    document.title = [title, 'Quản trị', rememberedHomestayName()].filter(Boolean).join(' · ')
   }, [title])
 }

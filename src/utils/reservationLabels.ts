@@ -1,4 +1,11 @@
 import type {
+	BankTxOutcome,
+	BankTxSource,
+	InvoiceLineType,
+	LedgerMethod,
+	PaymentIssueKind,
+	PaymentKind,
+	PaymentLinkStatus,
 	PaymentMethod,
 	PaymentStatus,
 	ReservationAction,
@@ -11,7 +18,12 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
 	vnpay: 'QR Code / VNPay',
 	momo: 'Ví MoMo',
 	pay_at_property: 'Thanh toán tại homestay',
+	payos: 'Chuyển khoản payOS',
+	ota: 'Đã trả cho OTA',
 };
+
+/** Phương thức chỉ cổng thanh toán tạo được (không chọn tay khi tạo đơn hay ghi sổ). */
+export const GATEWAY_ONLY_METHODS: readonly string[] = ['payos'];
 
 /** `color` là preset color của antd Tag. */
 export const STATUS_LABELS: Record<ReservationStatus, { label: string; color: string }> = {
@@ -45,6 +57,71 @@ export const ACTION_LABELS: Record<ReservationAction, string> = {
 	cancelled: 'Huỷ đặt phòng',
 	no_show: 'Đánh dấu không đến',
 	room_moved: 'Đổi phòng',
+	payment_recorded: 'Ghi nhận thu tiền',
+	refund_recorded: 'Ghi nhận hoàn tiền',
+	payment_reversed: 'Đảo dòng ghi nhầm',
+	invoice_issued: 'Phát hành hoá đơn',
+	invoice_voided: 'Huỷ hoá đơn',
+	payment_received: 'Nhận tiền (một phần)',
+	hold_extended: 'Gia hạn giữ phòng',
+	hold_expired: 'Hết hạn giữ phòng',
+	reinstated: 'Khôi phục đơn',
+	check_in_undone: 'Hoàn tác nhận phòng',
+	no_show_undone: 'Hoàn tác không đến',
+};
+
+/** Phương thức ghi sổ thu/hoàn (gồm tiền mặt, chuyển khoản tại quầy). */
+export const LEDGER_METHOD_LABELS: Record<LedgerMethod, string> = {
+	cash: 'Tiền mặt',
+	bank_transfer: 'Chuyển khoản',
+	card: 'Thẻ',
+	vnpay: 'VNPay',
+	momo: 'MoMo',
+	pay_at_property: 'Tại homestay',
+	payos: 'payOS (VietQR)',
+	ota: 'OTA thu hộ',
+};
+
+export const PAYMENT_KIND_LABELS: Record<PaymentKind, string> = {
+	payment: 'Thu',
+	refund: 'Hoàn',
+};
+
+/** `color` là preset color của antd Tag. */
+export const ISSUE_KIND_LABELS: Record<PaymentIssueKind, { label: string; color: string }> = {
+	refund_due: { label: 'Cần hoàn tiền', color: 'purple' },
+	overpaid: { label: 'Thu thừa', color: 'gold' },
+	late_payment: { label: 'Tiền về muộn', color: 'orange' },
+	underpaid_expired: { label: 'Hết hạn khi trả thiếu', color: 'volcano' },
+	unmatched: { label: 'Không khớp đơn', color: 'red' },
+};
+
+export const TX_OUTCOME_LABELS: Record<BankTxOutcome, { label: string; color: string }> = {
+	credited: { label: 'Đã ghi có', color: 'green' },
+	covered: { label: 'Đã ghi trước', color: 'blue' },
+	issue: { label: 'Cần xử lý', color: 'orange' },
+	unmatched: { label: 'Không khớp', color: 'red' },
+	received: { label: 'Đang xử lý', color: 'default' },
+};
+
+export const TX_SOURCE_LABELS: Record<BankTxSource, string> = {
+	webhook: 'Webhook',
+	reconcile: 'Đối soát',
+};
+
+export const LINK_STATUS_LABELS: Record<PaymentLinkStatus, { label: string; color: string }> = {
+	pending: { label: 'Chờ chuyển khoản', color: 'gold' },
+	paid: { label: 'Đã trả đủ', color: 'green' },
+	cancelled: { label: 'Đã huỷ', color: 'default' },
+	expired: { label: 'Hết hạn', color: 'red' },
+};
+
+export const INVOICE_LINE_LABELS: Record<InvoiceLineType, string> = {
+	room: 'Tiền phòng',
+	amenity: 'Phụ thu tiện nghi',
+	addon: 'Dịch vụ thêm',
+	discount: 'Giảm giá',
+	fee: 'Phí',
 };
 
 export const STATUS_ORDER: ReservationStatus[] = [
@@ -65,7 +142,6 @@ export const COUNTRIES = [
 	'Úc',
 	'Pháp',
 	'Anh',
-	'Khác',
 ];
 
 export const ARRIVAL_TIMES = [

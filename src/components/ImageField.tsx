@@ -9,12 +9,14 @@ interface ImageFieldProps {
   onChange?: (value: string) => void
   /** Tỉ lệ khung xem trước (CSS aspect-ratio), mặc định 16/9. */
   aspect?: string
+  /** Logo cần thấy trọn ảnh: `contain`. */
+  fit?: 'cover' | 'contain'
   id?: string
   'aria-describedby'?: string
 }
 
 /** Control dùng trong Form.Item: dán URL ảnh hoặc tải ảnh từ máy lên, có xem trước. */
-export function ImageField({ value, onChange, aspect = '16 / 9', id, ...rest }: ImageFieldProps) {
+export function ImageField({ value, onChange, aspect = '16 / 9', fit = 'cover', id, ...rest }: ImageFieldProps) {
   const { upload, uploading } = useImageUpload()
   const [broken, setBroken] = useState<string | null>(null)
   const showPreview = Boolean(value) && broken !== value
@@ -26,7 +28,7 @@ export function ImageField({ value, onChange, aspect = '16 / 9', id, ...rest }: 
         style={{ aspectRatio: aspect }}
       >
         {showPreview ? (
-          <img src={value} alt="Xem trước" className="size-full object-cover" onError={() => setBroken(value ?? null)} />
+          <img src={value} alt="Xem trước" className={cn('size-full', fit === 'cover' ? 'object-cover' : 'object-contain')} onError={() => setBroken(value ?? null)} />
         ) : (
           <span className="flex flex-col items-center gap-1 text-sm text-muted">
             <PictureOutlined className="text-2xl" />

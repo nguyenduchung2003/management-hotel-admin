@@ -1,5 +1,5 @@
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, EditOutlined, MinusCircleOutlined, PlusOutlined } from '@ant-design/icons'
-import { Button, Card, DatePicker, Drawer, Form, Input, InputNumber, Popconfirm, Rate, Select, Skeleton, Table, Tabs } from 'antd'
+import { Button, Card, DatePicker, Drawer, Form, Input, Popconfirm, Rate, Select, Skeleton, Table, Tabs } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
@@ -12,23 +12,16 @@ import { QueryError } from '@/components/QueryError'
 import { ScheduleFields } from '@/components/ScheduleFields'
 import { fromPicker, toPicker } from '@/utils/datePicker'
 import { ScheduleTag } from '@/components/ScheduleTag'
+import { SiteTextsTab } from '@/components/site-texts/SiteTextsTab'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import type { ContentCollection, ContentCollections, SiteImages } from '@/types/content'
-import { formatVND } from '@/utils/money'
+import { PriceInput } from '@/components/PriceInput'
+import { formatVND, priceRules } from '@/utils/money'
 import { GALLERY_CATEGORY_LABELS, OFFER_CATEGORY_LABELS } from '@/utils/roomLabels'
+import { slugify } from '@/utils/slug'
 import { formatDate } from '@/utils/stay'
 
 const SITE_URL: string = import.meta.env.VITE_SITE_URL ?? 'http://localhost:3000'
-
-/** "Gói trải nghiệm phố cổ" → "goi-trai-nghiem-pho-co" */
-const slugify = (text: string) =>
-  text
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/đ/gi, 'd')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
 
 const required = (message: string) => [{ required: true, whitespace: true, message }]
 
@@ -77,7 +70,7 @@ function PromoCodeSelect(props: { value?: string; onChange?: (value?: string) =>
       allowClear
       placeholder="Không gắn mã"
       loading={promotions.isPending}
-      options={promotions.data?.map((p) => ({ value: p.code, label: `${p.code} — ${p.label}` }))}
+      options={promotions.data?.filter((p) => p.state !== 'draft').map((p) => ({ value: p.code, label: `${p.code} — ${p.label}` }))}
     />
   )
 }
@@ -163,8 +156,8 @@ const CONFIGS: { [C in ContentCollection]: CollectionConfig<C> } = {
           <Input.TextArea rows={2} maxLength={300} showCount />
         </Form.Item>
         <div className="grid gap-x-4 sm:grid-cols-3">
-          <Form.Item name="price" label="Giá từ" rules={[{ required: true, message: 'Nhập giá' }]}>
-            <InputNumber<number> min={0} step={10000} className="w-full!" suffix="đ" formatter={(v) => `${v ?? ''}`.replace(/\B(?=(\d{3})+(?!\d))/g, '.')} parser={(v) => Number((v ?? '').replace(/\D/g, ''))} />
+          <Form.Item name="price" label="Giá từ" rules={priceRules({ label: 'Giá', min: 0, max: 100_000_000 })}>
+            <PriceInput />
           </Form.Item>
           <Form.Item name="priceUnit" label="Đơn vị giá" rules={required('Nhập đơn vị')}>
             <Input maxLength={20} placeholder="/ đêm" />
@@ -185,8 +178,8 @@ const CONFIGS: { [C in ContentCollection]: CollectionConfig<C> } = {
           {(fields, { add, remove }) => (
             <Form.Item label="Điều kiện áp dụng">
               <div className="flex flex-col gap-2">
-                {fields.map((field) => (
-                  <div key={field.key} className="flex gap-2">
+                {fields.map(({ key, ...field }) => (
+                  <div key={key} className="flex gap-2">
                     <Form.Item {...field} noStyle rules={required('Nhập điều kiện hoặc xoá dòng')}>
                       <Input maxLength={160} />
                     </Form.Item>
@@ -292,7 +285,7 @@ const CONFIGS: { [C in ContentCollection]: CollectionConfig<C> } = {
   },
   reviews: {
     label: 'Đánh giá',
-    where: 'Khối “Khoảnh khắc của bạn” trên trang chủ và trang Giới thiệu. Chỉ đăng đánh giá thật của khách đã đồng ý.',
+    where: 'Phần đánh giá trên trang chủ và trang Giới thiệu. Chỉ đăng đánh giá thật của khách đã đồng ý.',
     noun: 'đánh giá',
     aspect: '3 / 4',
     empty: { active: true, author: '', content: '', rating: 5, source: 'Google', image: '' },
@@ -331,7 +324,7 @@ function CollectionTab<C extends ContentCollection>({ collection }: { collection
   const config = CONFIGS[collection] as unknown as CollectionConfig<ContentCollection>
   const query = useContent(collection)
   const [editing, setEditing] = useState<AnyItem | null | undefined>(undefined)
-  const [form] = Form.useForm()
+  const formId = `content-${collection}`
   const invalidate = [keys.content(collection)] as const
 
   const save = useSaveMutation({
@@ -445,13 +438,18 @@ function CollectionTab<C extends ContentCollection>({ collection }: { collection
         destroyOnHidden
         title={editing ? `Sửa ${config.noun}` : `Thêm ${config.noun}`}
         extra={
-          <Button type="primary" loading={save.isPending} onClick={() => form.submit()}>
+          <Button type="primary" loading={save.isPending} htmlType="submit" form={formId}>
             Lưu
           </Button>
         }
       >
+        {/*
+          Không truyền `form` dùng chung: mỗi lần mở là một form mới, nếu không mở mục khác vẫn còn dữ liệu của mục trước và Lưu
+          là ghi đè nhầm. Cũng không dùng preserve={false}: Form.List có dòng nhiều ô (info) bị mất giá trị.
+        */}
         <Form
-          form={form}
+          key={editing?.id ?? 'new'}
+          id={formId}
           layout="vertical"
           requiredMark="optional"
           initialValues={editing ?? config.empty}
@@ -474,8 +472,8 @@ const SITE_IMAGE_GROUPS: { title: string; items: { key: keyof SiteImages; label:
     items: [
       { key: 'homeFacade', label: 'Ảnh lớn khối “Chào mừng”', aspect: '2 / 3', path: '/' },
       { key: 'homeInterior', label: 'Ảnh nhỏ khối “Chào mừng”', aspect: '216 / 300', path: '/' },
-      { key: 'homeTourBanner', label: 'Banner “Tour & trải nghiệm”', aspect: '15 / 4', path: '/' },
-      { key: 'bestPricePopup', label: 'Ảnh popup “Giá tốt nhất”', aspect: '12 / 5', path: '/' },
+      { key: 'homeTourBanner', label: 'Banner tour', aspect: '15 / 4', path: '/' },
+      { key: 'bestPricePopup', label: 'Ảnh popup đặt trực tiếp', aspect: '12 / 5', path: '/' },
     ],
   },
   {
@@ -546,7 +544,7 @@ function SiteImagesTab() {
   )
 }
 
-const TABS = ['hero-slides', 'offers', 'services', 'gallery', 'reviews', 'images'] as const
+const TABS = ['hero-slides', 'offers', 'services', 'gallery', 'reviews', 'images', 'texts'] as const
 
 export default function ContentPage() {
   useDocumentTitle('Nội dung & hình ảnh')
@@ -574,6 +572,8 @@ export default function ContentPage() {
             children: <CollectionTab collection={collection} />,
           })),
           { key: 'images', label: 'Ảnh các trang', children: <SiteImagesTab /> },
+          // Gỡ hẳn khi rời tab: ô chưa lưu của tab này không được chặn chuyển trang ở tab khác
+          { key: 'texts', label: 'Chữ trên website', children: <SiteTextsTab />, destroyOnHidden: true },
         ]}
       />
     </>
